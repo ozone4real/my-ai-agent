@@ -92,9 +92,9 @@ services:
       timeout: 5s
       retries: 10
 
-  # Headful Chromium on a virtual display (docker/chrome). Headful rather than
-  # `--headless=new`: a real browser has real WebGL strings, fonts and screen
-  # metrics, which a spoofed User-Agent cannot supply.
+  # Headful Google Chrome on a virtual display (docker/chrome). Headful rather
+  # than `--headless=new`: a real browser has real fonts, screen metrics and a
+  # truthful User-Agent, where headless reports HeadlessChrome and 800x600.
   chrome:
     build:
       context: .
@@ -105,7 +105,7 @@ services:
       # Lets you watch the browser on a machine with no screen. Unauthenticated,
       # so it is only reachable via the localhost publish below.
       ENABLE_VNC: ${CHROME_ENABLE_VNC:-false}
-      # Unset by default: headful Chromium reports a real UA, and an override
+      # Unset by default: headful Chrome reports a real UA, and an override
       # that disagrees with the UA-CH client hints is worse than none.
       CHROME_USER_AGENT: ${CHROME_USER_AGENT:-}
     command:
@@ -116,7 +116,9 @@ services:
       # getContext("webgl") returns null, which no real desktop browser does.
       - --enable-unsafe-swiftshader
       - --use-gl=angle
-      - --use-angle=swiftshader
+      # `swiftshader-webgl` keeps SwiftShader to WebGL content. Plain
+      # `swiftshader` composites every frame through it: 2-3x the CPU.
+      - --use-angle=swiftshader-webgl
     volumes:
       # Cookies and site data survive a restart, so a session established once
       # isn't thrown away on every deploy.

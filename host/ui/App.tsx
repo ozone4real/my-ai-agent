@@ -968,6 +968,7 @@ export function App() {
               >
                 <span className="conversation-preview">{task.prompt}</span>
                 <span className="conversation-meta">
+                  {task.paused && "paused · "}
                   <code>{task.schedule}</code> ·{" "}
                   {task.limit === null ? "∞" : `max ${task.limit}`} ·{" "}
                   {formatWhen(task.createdAt)}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bring up a virtual display, then Chromium on it.
+# Bring up a virtual display, then Google Chrome on it.
 set -e
 
 export DISPLAY="${DISPLAY:-:99}"
@@ -12,7 +12,7 @@ SCREEN="${SCREEN:-1920x1080x24}"
 DISPLAY_NUM="${DISPLAY#:}"
 rm -f "/tmp/.X${DISPLAY_NUM}-lock" "/tmp/.X11-unix/X${DISPLAY_NUM}" 2>/dev/null || true
 
-# Chromium writes a singleton lock into the profile, and the profile is a
+# Chrome writes a singleton lock into the profile, and the profile is a
 # volume, so a killed container leaves one pointing at a process that no longer
 # exists — "The profile appears to be in use by another Chromium process".
 # Nothing else shares this profile, so a lock at startup is always stale.
@@ -20,7 +20,7 @@ rm -f /profile/Singleton* 2>/dev/null || true
 
 Xvfb "$DISPLAY" -screen 0 "$SCREEN" -nolisten tcp -noreset &
 
-# Chromium exits immediately if X isn't up yet, so wait for it rather than sleep
+# Chrome exits immediately if X isn't up yet, so wait for it rather than sleep
 # a guessed amount.
 i=0
 until xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; do
@@ -38,13 +38,13 @@ if [ "${ENABLE_VNC:-false}" = "true" ]; then
 fi
 
 # A session bus silences the "Failed to connect to the bus" spam and lets
-# Chromium's own services start properly.
+# Chrome's own services start properly.
 # A real headful browser reports a truthful UA; only override when asked.
 if [ -n "${CHROME_USER_AGENT:-}" ]; then
   set -- "--user-agent=${CHROME_USER_AGENT}" "$@"
 fi
 
-exec dbus-run-session -- chromium \
+exec dbus-run-session -- google-chrome-stable \
   --user-data-dir=/profile \
   --remote-debugging-port=9222 \
   --no-first-run \

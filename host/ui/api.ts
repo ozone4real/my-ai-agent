@@ -101,6 +101,8 @@ export interface Task {
   schedule: string;
   /** Max number of runs; null means unlimited. */
   limit: number | null;
+  /** A paused task keeps its schedule but doesn't fire. */
+  paused: boolean;
   /** Model this task's runs use; null means the app default. */
   model: string | null;
   sourceConversation: string | null;
@@ -211,6 +213,7 @@ export interface TaskUpdate {
   limit?: number | null;
   /** null falls back to the app default; undefined leaves it alone. */
   model?: string | null;
+  paused?: boolean;
 }
 
 /** Updates a task. Omitted fields are left as they are. */

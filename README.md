@@ -127,10 +127,14 @@ public host:
 
 ## Browser automation
 
-`chrome` runs **headful** Chromium on an Xvfb virtual display rather than
-`--headless=new`. A headful browser has real WebGL renderer strings, a real font
-list and real screen metrics; a headless one with a spoofed User-Agent has none
-of those, and sites that fingerprint browsers can tell.
+`chrome` runs **headful** Google Chrome on an Xvfb virtual display rather than
+`--headless=new`. A headful browser has a real font list, real screen metrics
+and a truthful User-Agent; a headless one reports `HeadlessChrome` and an
+800x600 screen, and sites that fingerprint browsers can tell.
+
+uBlock Origin Lite is force-installed by policy (`docker/chrome/policies.json`):
+ads and trackers were about half the CPU and RAM of a typical news page. Delete
+that file and rebuild if a site you need breaks without them.
 
 The profile persists in the `chrome-profile` volume, so a session established
 once is not thrown away on the next deploy.

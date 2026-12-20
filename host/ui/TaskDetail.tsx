@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { Check, Copy, FileText, Pencil, Play, Trash2, X } from "lucide-react";
+import { Check, Copy, FileText, Pause, Pencil, Play, Trash2, X } from "lucide-react";
 import { Transcript } from "./Transcript";
 import type { TaskRun, TaskUpdate, TaskWithRuns } from "./api";
 import { useArmedAction } from "./useArmedAction";
@@ -253,6 +253,7 @@ export function TaskDetail({
             </button>
           )}
           <div className="task-facts">
+            {task.paused && <span className="pill paused">paused</span>}
             <code>{task.schedule}</code>
             <span>·</span>
             <span>{task.limit === null ? "unlimited runs" : `max ${task.limit} runs`}</span>
@@ -280,6 +281,17 @@ export function TaskDetail({
             >
               <Play size={16} />
               {running ? "Queueing…" : "Run now"}
+            </button>
+          )}
+          {!editing && (
+            <button
+              className="btn"
+              onClick={() => onSave({ paused: !task.paused })}
+              disabled={deleting || saving}
+              title={task.paused ? "Resume the schedule" : "Stop scheduled runs until resumed"}
+            >
+              {task.paused ? <Play size={16} /> : <Pause size={16} />}
+              {saving ? "Saving…" : task.paused ? "Resume" : "Pause"}
             </button>
           )}
           {!editing && (
@@ -381,6 +393,8 @@ export function TaskDetail({
           </div>
         </form>
       )}
+
+      {!editing && saveError && <div className="error">{saveError}</div>}
 
       {confirming && !deleting && (
         <p className="task-warning">

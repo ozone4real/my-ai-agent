@@ -23,7 +23,8 @@ export async function reconcileTaskSchedulers(): Promise<ReconcileResult> {
   const existing = new Map(schedulers.map((s) => [String(s.key), s]));
   const result: ReconcileResult = { added: 0, updated: 0, removed: 0 };
 
-  for (const task of tasks) {
+  // Paused tasks are left out, so any scheduler they still have is removed below.
+  for (const task of tasks.filter((t) => !t.paused)) {
     const id = String(task._id);
     const current = existing.get(id);
     const wanted = { pattern: task.schedule, limit: task.limit ?? undefined };

@@ -187,9 +187,9 @@ accessories:
       health-timeout: 5s
       health-retries: 10
 
-  # Headful Chromium on a virtual display (docker/chrome). Headful rather than
-  # `--headless=new`: a real browser has real WebGL strings, fonts and screen
-  # metrics, which a spoofed User-Agent cannot supply.
+  # Headful Google Chrome on a virtual display (docker/chrome). Headful rather
+  # than `--headless=new`: a real browser has real fonts, screen metrics and a
+  # truthful User-Agent, where headless reports HeadlessChrome and 800x600.
   chrome:
     service: chrome
     host: 203.0.113.10
@@ -205,7 +205,7 @@ accessories:
         # Lets you watch the browser on a machine with no screen. Unauthenticated,
         # so it is only reachable via the localhost publish below.
         ENABLE_VNC: "<%= ENV.fetch("CHROME_ENABLE_VNC", "false") %>"
-        # Unset by default: headful Chromium reports a real UA, and an override
+        # Unset by default: headful Chrome reports a real UA, and an override
         # that disagrees with the UA-CH client hints is worse than none.
         CHROME_USER_AGENT: "<%= ENV.fetch("CHROME_USER_AGENT", "") %>"
         http_proxy: http://warp:8080
@@ -214,7 +214,10 @@ accessories:
     # There is no GPU, so WebGL has to come from SwiftShader — and Chrome 128+
     # refuses to use it for WebGL without this flag. Without it
     # getContext("webgl") returns null, which no real desktop browser does.
-    cmd: "--no-sandbox --disable-blink-features=AutomationControlled --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader"
+    #
+    # `swiftshader-webgl` keeps SwiftShader to WebGL content. Plain
+    # `swiftshader` composites every frame through it: 2-3x the CPU.
+    cmd: "--no-sandbox --disable-blink-features=AutomationControlled --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader-webgl"
     volumes:
       # Cookies and site data survive a restart, so a session established once
       # isn't thrown away on every deploy.

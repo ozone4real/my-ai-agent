@@ -840,6 +840,12 @@ body {
   background: #ff6b6b14;
 }
 
+.pill.paused {
+  color: #facc15;
+  border-color: #facc1555;
+  background: #facc1514;
+}
+
 .pill.in_progress {
   color: var(--accent);
   border-color: #6d8bff55;

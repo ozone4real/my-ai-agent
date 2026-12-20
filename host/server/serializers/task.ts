@@ -15,6 +15,7 @@ export const taskShape = z.object({
   prompt: z.string().describe("The prompt the agent is run with"),
   schedule: z.string().describe("Cron expression the task runs on"),
   limit: z.number().nullable().describe("Max number of runs; null means unlimited"),
+  paused: z.boolean().describe("Whether the schedule is paused"),
   model: z
     .string()
     .nullable()
@@ -57,6 +58,7 @@ export const serializeTask = (task: TaskDocument): SerializedTask => ({
   prompt: task.prompt,
   schedule: task.schedule,
   limit: task.limit ?? null,
+  paused: task.paused ?? false,
   model: task.agentModel ?? null,
   sourceConversation: task.sourceConversation ? String(task.sourceConversation) : null,
   createdAt: task.createdAt.toISOString(),
@@ -105,10 +107,11 @@ export const taskUpdateShape = z
       .nullable()
       .optional()
       .describe("Model to run this task on; null falls back to the app default"),
+    paused: z.boolean().optional().describe("Pause or resume the schedule"),
   })
   // Unknown keys are stripped, so a junk-only body lands here as `{}`.
   .refine((update) => Object.keys(update).length > 0, {
-    message: "Provide at least one of prompt, schedule, limit or model",
+    message: "Provide at least one of prompt, schedule, limit, model or paused",
   });
 
 /**
@@ -156,4 +159,5 @@ export const applyTaskUpdate = (task: TaskDocument, update: TaskUpdate): void =>
   // `undefined` unsets the field, so null falls back to the app default rather
   // than storing a value the enum would reject.
   if (update.model !== undefined) task.set("agentModel", update.model ?? undefined);
+  if (update.paused !== undefined) task.paused = update.paused;
 };

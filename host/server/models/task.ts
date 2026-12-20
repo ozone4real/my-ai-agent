@@ -67,6 +67,12 @@ const TaskSchema = new mongoose.Schema(
       type: Number,
       required: false
     },
+    // A paused task keeps its row but has no BullMQ scheduler.
+    paused: {
+      type: Boolean,
+      required: true,
+      default: false,
+    },
     /**
      * What runs of this task record for later ones, given to every run.
      *
@@ -103,17 +109,21 @@ TaskSchema.post('save', async function (task: TaskDocument) {
   // ever running an agent.
   const { default: AgenticJob } = await import("../jobs/agentic_job.js")
 
+  const queue = new AgenticJob().queue
+
   try {
-    await ApplicationJob.withRedisTimeout(new AgenticJob().queue.upsertJobScheduler(
-      String(task._id),
-      { pattern: task.schedule, ...(task.limit ? { limit: task.limit } : {}) },
-      {
-        name: AgenticJob.jobName,
-        // Without this the job fires with `data: {}`, so the worker looks up
-        // `undefined`, finds nothing, and the task silently never runs.
-        data: { taskId: String(task._id) },
-      }
-    ))
+    await ApplicationJob.withRedisTimeout<unknown>(task.paused
+      ? queue.removeJobScheduler(String(task._id))
+      : queue.upsertJobScheduler(
+        String(task._id),
+        { pattern: task.schedule, ...(task.limit ? { limit: task.limit } : {}) },
+        {
+          name: AgenticJob.jobName,
+          // Without this the job fires with `data: {}`, so the worker looks up
+          // `undefined`, finds nothing, and the task silently never runs.
+          data: { taskId: String(task._id) },
+        }
+      ))
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
 
