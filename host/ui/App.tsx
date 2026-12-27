@@ -28,6 +28,8 @@ import { TaskDetail } from "./TaskDetail";
 import { NewTask } from "./NewTask";
 import { Elicitation } from "./Elicitation";
 import { getSettings } from "./api";
+import { PromptRail, ThreadSteps } from "./ThreadNav";
+import { useStickToBottom } from "./threadScroll";
 import { useArmedAction } from "./useArmedAction";
 import { appendPage, emptyPage, InfiniteScroll, mergeFirstPage } from "./pagination";
 
@@ -341,22 +343,15 @@ export function App() {
   // rather than wiring a handler onto each row.
   useEffect(() => setNavOpen(false), [pathname]);
   // On narrow screens the document scrolls, so a new page must start at its top.
+  // Chats position themselves, and a new one changes path mid-stream.
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [pathname]);
+    if (pane !== "chats") window.scrollTo(0, 0);
+  }, [pathname, pane]);
   const [busy, setBusy] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight });
-    // On narrow screens the document scrolls instead of the pane.
-    window.scrollTo({ top: document.documentElement.scrollHeight });
-  }, [messages]);
+  const { paneRef, setFollowing } = useStickToBottom(messages, pane === "chats");
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -659,6 +654,7 @@ export function App() {
         // StrictMode, whose second pass then skips the fetch entirely.
         loadedIdRef.current = activeId;
         setChosenModel(detail.model ?? "");
+        setFollowing(true);
         setMessages(
           detail.messages.map((m) => ({
             id: m.id,
@@ -728,6 +724,7 @@ export function App() {
       reasoningOpen: false,
     };
 
+    setFollowing(true);
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setInput("");
     setBusy(true);
@@ -1048,90 +1045,96 @@ export function App() {
           </div>
         ) : (
           <>
-          <div className="messages" ref={scrollRef}>
-            {loadingThread && <div className="empty">Loading conversation…</div>}
+          <div className="thread">
+            <div className="messages" ref={paneRef}>
+              {loadingThread && <div className="empty">Loading conversation…</div>}
 
-            {!loadingThread && messages.length === 0 && (
-              <div className="empty">
-                Ask me anything...
-              </div>
-            )}
-
-            {!loadingThread &&
-              messages.map((m) => (
-                <div key={m.id} className={`message ${m.role}`}>
-                  <div className="role">
-                    {m.role === "user" ? "You" : "Agent"}
-                    <time
-                      className="message-time"
-                      dateTime={m.createdAt}
-                      title={new Date(m.createdAt).toLocaleString()}
-                    >
-                      {formatMessageTime(m.createdAt)}
-                    </time>
-                    {m.serverId && (
-                      <MessageDelete
-                        messageId={m.id}
-                        disabled={busy}
-                        onDelete={() => void removeMessagesFrom(m)}
-                      />
-                    )}
-                  </div>
-                  <div className="bubble">
-                    {/* Thinking sits above the answer, as in Claude/DeepSeek. */}
-                    {m.reasoning && (
-                      <Thinking
-                        message={m}
-                        onToggle={() =>
-                          patchMessage(m.id, (prev) => ({
-                            ...prev,
-                            reasoningOpen: !prev.reasoningOpen,
-                          }))
-                        }
-                      />
-                    )}
-
-                    {/* Blocks the turn until answered — show it above the status. */}
-                    {m.elicitation && (
-                      <Elicitation
-                        request={m.elicitation}
-                        answering={Boolean(m.answeringElicitation)}
-                        onAnswer={(answer) =>
-                          void answerQuestion(m.id, m.elicitation!, answer)
-                        }
-                      />
-                    )}
-
-                    {/* One line, replaced in place as the agent works. */}
-                    {m.status && (
-                      <div className="status">
-                        <span className="spinner" aria-hidden="true" />
-                        <span className="status-text">{m.status}</span>
-                      </div>
-                    )}
-
-                    {/* Only the agent writes markdown; a user's message stays
-                        literal, so stray *asterisks* aren't eaten. */}
-                    {m.content && (
-                      <div className="content">
-                        {m.role === "assistant" ? <Markdown>{m.content}</Markdown> : m.content}
-                      </div>
-                    )}
-
-                    {/* Quiet footnote once the reply has landed. */}
-                    {!m.status && m.content && m.steps > 0 && (
-                      <div className="steps-note">
-                        Worked through {m.steps} step{m.steps === 1 ? "" : "s"}
-                      </div>
-                    )}
-
-                    {m.error && <div className="error">{m.error}</div>}
-                  </div>
+              {!loadingThread && messages.length === 0 && (
+                <div className="empty">
+                  Ask me anything...
                 </div>
-              ))}
+              )}
+
+              {!loadingThread &&
+                messages.map((m) => (
+                  <div key={m.id} className={`message ${m.role}`}>
+                    <div className="role">
+                      {m.role === "user" ? "You" : "Agent"}
+                      <time
+                        className="message-time"
+                        dateTime={m.createdAt}
+                        title={new Date(m.createdAt).toLocaleString()}
+                      >
+                        {formatMessageTime(m.createdAt)}
+                      </time>
+                      {m.serverId && (
+                        <MessageDelete
+                          messageId={m.id}
+                          disabled={busy}
+                          onDelete={() => void removeMessagesFrom(m)}
+                        />
+                      )}
+                    </div>
+                    <div className="bubble">
+                      {/* Thinking sits above the answer, as in Claude/DeepSeek. */}
+                      {m.reasoning && (
+                        <Thinking
+                          message={m}
+                          onToggle={() => {
+                            // Opening finished thinking shouldn't scroll past it.
+                            if (!m.status) setFollowing(false);
+                            patchMessage(m.id, (prev) => ({
+                              ...prev,
+                              reasoningOpen: !prev.reasoningOpen,
+                            }));
+                          }}
+                        />
+                      )}
+
+                      {/* Blocks the turn until answered — show it above the status. */}
+                      {m.elicitation && (
+                        <Elicitation
+                          request={m.elicitation}
+                          answering={Boolean(m.answeringElicitation)}
+                          onAnswer={(answer) =>
+                            void answerQuestion(m.id, m.elicitation!, answer)
+                          }
+                        />
+                      )}
+
+                      {/* One line, replaced in place as the agent works. */}
+                      {m.status && (
+                        <div className="status">
+                          <span className="spinner" aria-hidden="true" />
+                          <span className="status-text">{m.status}</span>
+                        </div>
+                      )}
+
+                      {/* Only the agent writes markdown; a user's message stays
+                          literal, so stray *asterisks* aren't eaten. */}
+                      {m.content && (
+                        <div className="content">
+                          {m.role === "assistant" ? <Markdown>{m.content}</Markdown> : m.content}
+                        </div>
+                      )}
+
+                      {/* Quiet footnote once the reply has landed. */}
+                      {!m.status && m.content && m.steps > 0 && (
+                        <div className="steps-note">
+                          Worked through {m.steps} step{m.steps === 1 ? "" : "s"}
+                        </div>
+                      )}
+
+                      {m.error && <div className="error">{m.error}</div>}
+                    </div>
+                  </div>
+                ))}
+            </div>
+            {!loadingThread && <PromptRail paneRef={paneRef} messages={messages} />}
           </div>
 
           <div className="composer">
+            {!loadingThread && <ThreadSteps paneRef={paneRef} messages={messages} />}
             <textarea
               ref={inputRef}
               value={input}

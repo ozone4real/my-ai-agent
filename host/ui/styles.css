@@ -306,6 +306,118 @@ body {
   padding: 8px 4px;
 }
 
+/* Holds the scrolling messages and the rail that stays put beside them. */
+.thread {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Sits in the app's 16px side padding, clear of the scrollbar. */
+.prompt-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -16px;
+  width: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.prompt-rail button {
+  position: relative;
+  /* Shrinks, so a long thread's ticks squeeze together instead of overflowing. */
+  flex: 0 1 14px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.prompt-rail button::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 3px;
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+.prompt-rail button:hover::before,
+.prompt-rail button:focus-visible::before,
+.prompt-rail button[aria-current]::before {
+  width: 12px;
+  background: var(--accent);
+  opacity: 1;
+}
+
+.prompt-preview {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: 100%;
+  transform: translateY(-50%);
+  width: max-content;
+  max-width: 280px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  pointer-events: none;
+}
+
+.prompt-preview > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.prompt-rail button:hover .prompt-preview,
+.prompt-rail button:focus-visible .prompt-preview {
+  display: block;
+}
+
+.thread-steps {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 10px);
+  display: flex;
+  gap: 8px;
+}
+
+.thread-steps button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+
+.thread-steps .step-previous {
+  display: none;
+}
+
 .empty {
   color: var(--muted);
   text-align: center;
@@ -328,6 +440,7 @@ body {
 
 .message.user {
   align-items: flex-end;
+  scroll-margin-top: 8px;
 }
 
 .role {
@@ -627,6 +740,7 @@ body {
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1318,6 +1432,29 @@ body {
     overflow-y: visible;
     padding: 4px 0;
     gap: 12px;
+  }
+
+  .thread {
+    min-height: auto;
+  }
+
+  /* Keeps the end of the last reply clear of the floating step buttons. */
+  .thread .messages {
+    padding-bottom: 56px;
+  }
+
+  /* Previews need hover, so the step buttons take over here. */
+  .prompt-rail {
+    display: none;
+  }
+
+  .thread-steps .step-previous {
+    display: flex;
+  }
+
+  .message.user {
+    /* Clears the sticky topbar. */
+    scroll-margin-top: calc(64px + env(safe-area-inset-top));
   }
 
   .composer {
