@@ -183,18 +183,3 @@ truncated.
 
 If the container isn't running, the agent still starts — searches just fail,
 and its other tools are unaffected.
-
-## Examples
-
-[`examples/fruit-server/`](examples/fruit-server/) holds the demo MCP server
-that `create-mcp-use-app` scaffolds — a tool bound to a React view, showing how
-an MCP App renders UI in a host like ChatGPT. Nothing the agent runs depends on
-it; it is kept as a reference for building views.
-
-```bash
-npm run example:dev    # serves it with the mcp-use inspector
-```
-
-It has to run from its own directory: the mcp-use CLI rewrites `mcp-env.d.ts`
-next to the entry it finds, and pointing that at the agent's server would break
-the view's typing.
