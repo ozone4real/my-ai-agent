@@ -1,23 +1,22 @@
 # MCP Agent Platform (built for personal use)
 
 A self-hosted platform for running AI agents: chat with one, schedule it to work
-unattended, and give it real tools through MCP — a headful browser, a shell, a
-sandboxed filesystem, local web search, email, etc.
+unattended, and give it real tools — a headful browser, a shell, a sandboxed
+filesystem, local web search, email, etc. External tools connect through MCP.
 
-The agent loop itself is [mcp-use](https://mcp-use.com)'s. What's here is
-everything around it — the tool surface, context management, scheduling,
-persistence, and the UI to watch it work.
+The agent loop itself is [LangChain](https://docs.langchain.com)'s `createAgent`.
+What's here is everything around it — the tool surface, context management,
+scheduling, persistence, and the UI to watch it work.
 
 - **Chat** with the agent and watch it work — reasoning, tool calls and the
   reply stream in as they happen.
 - **Schedule tasks** it runs unattended on a cron schedule, each with its own
   run history and transcript.
-- **Answer it mid-run.** When a task needs something only you know — a salary
-  figure, a login code — it asks, and the run continues once you reply.
+- **Answer it mid-run.** When a chat needs something only you know — a salary
+  figure, a preference — it asks, and the run continues once you reply.
 
 The pieces: an Express API and React UI in [`host/`](host/), a BullMQ worker for
-scheduled runs, MongoDB and Redis for state, and the agent's own MCP server in
-[`mcp_servers/`](mcp_servers/) exposing its tasks as tools.
+scheduled runs, and MongoDB and Redis for state.
 
 ## Getting Started
 
@@ -36,12 +35,11 @@ To run it natively instead, you need MongoDB and Redis reachable, then:
 
 ```bash
 npm install
-npm run app-mcp      # the agent's own MCP server, on :8000
 npm run web:server   # API + UI, on :8080
 npm run workers      # runs scheduled tasks (`worker` is the same, without watch)
 ```
 
-`npm run typecheck` covers all three TypeScript projects — nothing else does,
+`npm run typecheck` covers both TypeScript projects — nothing else does,
 since neither esbuild nor Vite typechecks.
 
 ### Choosing a model
@@ -52,19 +50,28 @@ DeepSeek directly, plus Gemini, GPT, Grok, Llama and a few no-cost models
 through OpenRouter. Each needs its provider's key in `.env`; adding another is
 three lines.
 
-### MCP Servers
+### Tools
 
-The agent connects to a set of default MCP servers, each for a specific purpose.
-The following MCP servers are included:
+The app's own tools run in-process, from
+[`host/server/agents/tools/`](host/server/agents/tools/):
 
-- **Filesystem MCP server** for reading and writing files.
-- **Shell MCP server** for executing shell commands.
-- **Chrome MCP server** for controlling a browser.
-- **Search MCP server** for querying SearXNG.
-- **Brevo Email MCP server** for sending emails.
-- **The app MCP server** for interacting with the main application.
+- **Tasks** — schedule, inspect, update and delete its own scheduled tasks.
+- **Shell** — run commands, with a small set of destructive ones refused.
+- **Ask user** — put a question to you mid-chat and wait for the answer.
 
-The configuration for these servers lives in [`mcp_servers/servers_definition.ts`](mcp_servers/servers_definition.ts). You can remove and add new MCP servers to the configuration as needed.
+Everything else comes from external MCP servers, connected with the official
+[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk):
+
+- **Filesystem** for reading and writing files.
+- **Chrome DevTools** for controlling a browser.
+- **SearXNG** for web search.
+- **Brevo** for sending emails.
+
+They are defined in
+[`mcp_servers/servers_definition.ts`](mcp_servers/servers_definition.ts). To add
+one, give it an entry there with the command that starts it; for a server with
+many tools, list the ones worth keeping in `SERVER_TOOL_ALLOWLIST`. Every server
+has to start for the agent to run, so remove any you don't use.
 
 ## Running with Docker
 
@@ -82,8 +89,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 ```
 
 Services: `mongo` (single-node replica set, so transactions work), `redis`,
-`searxng`, `chrome` (headless, for the browser tools), `app-mcp`, `server`,
-`worker` — plus `web` in dev. `.env` supplies `DEEP_SEEK_API_KEY` and friends.
+`searxng`, `chrome` (for the browser tools), `server`, `worker` — plus `web` in
+dev. `.env` supplies `DEEP_SEEK_API_KEY` and friends.
 
 Two things worth knowing:
 
@@ -178,8 +185,8 @@ The agent's `websearch` entry sets operator-level caps (`SEARXNG_MAX_RESULTS`,
 `mcp-searxng` clamps the model's requests down to. Measured against the
 uncapped defaults, they cut tool schemas from ~6.4k to ~1.2k chars (paid on
 every model call) and a single search result from ~9.7k to ~1.9k chars
-(~2,400 → ~480 tokens). Raise them in `agents/index.ts` if answers start coming back
-truncated.
+(~2,400 → ~480 tokens). Raise them in `mcp_servers/servers_definition.ts` if answers
+start coming back truncated.
 
 If the container isn't running, the agent still starts — searches just fail,
 and its other tools are unaffected.

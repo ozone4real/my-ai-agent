@@ -1,9 +1,8 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { tool } from "langchain";
 import { z } from "zod";
-
 
 const exec = promisify(execFile);
 
@@ -73,41 +72,10 @@ function blockedBy(command: string): string | undefined {
   return BLOCKED.find(({ pattern }) => pattern.test(command))?.why;
 }
 
-const server = new McpServer({
-  name: "Shell Command Executor",
-  title: "shell-command-executor",
-  description: "Execute shell commands",
-  version: "1.0"
-})
-
 /** Anything a shell would interpret rather than treat as a literal argument. */
 const SHELL_SYNTAX = /[|&;<>()$`\\"'*?\[\]{}~\n]/
 
-server.registerTool(
-  "shell-command-executor",
-  {
-    title: "Shell Command Executor",
-    description:
-      "Run a command and return its combined output. Accepts either a whole " +
-      "command line in `cmd` (run through sh, so pipes and redirects work), or " +
-      "an executable in `cmd` with its arguments in `args`. Most commands are " +
-      "allowed; a small set of destructive ones is refused.",
-    inputSchema: z.object({
-      cmd: z
-        .string()
-        .describe(
-          "Either a full command line — 'ls -la /app', 'grep -r foo . | head' — " +
-            "or just the executable, with its arguments in `args`."
-        ),
-      args: z
-        .array(z.string())
-        .describe(
-          "Arguments, when `cmd` is only the executable. Leave empty if `cmd` " +
-            "already contains the whole command line."
-        )
-        .default([]),
-    }),
-  },
+export const shell = tool(
   async ({ cmd, args }) => {
     const trimmed = cmd.trim()
 
@@ -127,26 +95,22 @@ server.registerTool(
     // line runs through `sh`, so `file` is just "sh" and tells us nothing.
     const refused = blockedBy([trimmed, ...args].join(" "))
     if (refused) {
-      return {
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text:
-              `Refused (${refused}): ${trimmed}\n` +
-              `Blocked by policy. Find another way, or ask the user to run it themselves.`,
-          },
-        ],
-      };
+      throw new Error(
+        `Refused (${refused}): ${trimmed}\n` +
+          `Blocked by policy. Find another way, or ask the user to run it themselves.`
+      )
     }
 
     try {
       const { stdout, stderr } = await exec(file, argv, {
-        cwd: process.env.AGENT_CWD ?? process.cwd(),
+        cwd: process.env.AGENT_CWD || process.cwd(),
+        // Only PATH, HOME and the like. This process's own environment holds the
+        // API keys and database credentials, which `env` would print.
+        env: getDefaultEnvironment(),
         timeout: 15_000,
         maxBuffer: 1024 * 1024,
-      });
-      return { content: [{ type: "text", text: stdout || stderr || "(no output)" }] };
+      })
+      return stdout || stderr || "(no output)"
     } catch (e: any) {
       // A non-zero exit still carries the output the caller wants to read.
       const detail = [e.stdout, e.stderr].filter(Boolean).join("").trim()
@@ -157,13 +121,30 @@ server.registerTool(
           ? `Timed out after 15s: ${trimmed}`
           : e.message
 
-      return {
-        isError: true,
-        content: [{ type: "text", text: detail ? `${reason}\n${detail}` : reason }],
-      };
+      throw new Error(detail ? `${reason}\n${detail}` : reason)
     }
+  },
+  {
+    name: "shell-command-executor",
+    description:
+      "Run a command and return its combined output. Accepts either a whole " +
+      "command line in `cmd` (run through sh, so pipes and redirects work), or " +
+      "an executable in `cmd` with its arguments in `args`. Most commands are " +
+      "allowed; a small set of destructive ones is refused.",
+    schema: z.object({
+      cmd: z
+        .string()
+        .describe(
+          "Either a full command line — 'ls -la /app', 'grep -r foo . | head' — " +
+            "or just the executable, with its arguments in `args`."
+        ),
+      args: z
+        .array(z.string())
+        .describe(
+          "Arguments, when `cmd` is only the executable. Leave empty if `cmd` " +
+            "already contains the whole command line."
+        )
+        .default([]),
+    }),
   }
 )
-
-server.connect(new StdioServerTransport())
-

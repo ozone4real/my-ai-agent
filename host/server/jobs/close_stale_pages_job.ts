@@ -1,7 +1,7 @@
 // Every 10 minutes: close browser pages that have been open too long.
 //
 // Agents are told to close the pages they open, but a run that errors, hits
-// maxSteps or simply forgets leaves its page behind, and the shared Chrome
+// MAX_STEPS or simply forgets leaves its page behind, and the shared Chrome
 // keeps it running indefinitely — ads, captchas and workers included.
 //
 // Chrome records neither when a page was opened nor when it was last used, and

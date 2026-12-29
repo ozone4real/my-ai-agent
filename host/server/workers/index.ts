@@ -22,8 +22,8 @@ await migrateModelIds().catch((err: unknown) =>
   console.warn(`Could not migrate stored model ids: ${err instanceof Error ? err.message : String(err)}`)
 );
 
-// Connect the MCP servers up front so the first scheduled task doesn't pay the
-// 9-28s spawn. Best-effort: a failed warmup is retried by the run itself.
+// Connect the MCP servers up front so the first scheduled task doesn't wait
+// for them to start. Best-effort: a failed warmup is retried by the run itself.
 const warming = Date.now();
 await Agent.warmup()
   .then(() => console.log(`MCP servers connected in ${Date.now() - warming}ms`))

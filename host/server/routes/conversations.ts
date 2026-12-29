@@ -3,7 +3,7 @@ import type { Request, Response } from "express"
 import { Conversation, ConversationModel } from "../models/conversation"
 import { createConversationSchema, createMessageSchema } from "./schemas/conversations"
 import { Author, Message, MessageDocument, MessageModel } from "../models/message"
-import { Agent, AgentMessage, AgentStreamEventPayload, AgentStreamPayload } from "../agents";
+import { Agent, AgentMessage, AgentStreamEventPayload } from "../agents";
 import type { ModelType } from "../agents/model_types.js";
 import SSEStream from "../services/sse_stream"
 import { describeProviderError } from "../agents/provider_errors"

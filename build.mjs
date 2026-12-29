@@ -13,10 +13,6 @@ const OUT = "dist";
 const ENTRIES = {
   server: "host/server/index.ts",
   worker: "host/server/workers/index.ts",
-  "app-mcp": "mcp_servers/serve.ts",
-  // Spawned as a child process by the agent's shell tool, so it needs to exist
-  // as a runnable file of its own.
-  "command-executor": "mcp_servers/command_executor.ts",
 };
 
 await rm(OUT, { recursive: true, force: true });
@@ -36,8 +32,8 @@ await build({
   keepNames: true,
   // Without this, esbuild inlines `await import(...)` into the same file and
   // hoists that module's imports to the top, so a lazy import still loads
-  // eagerly. Splitting emits it as its own chunk — that is what keeps the agent
-  // runtime out of the app MCP server, which never runs an agent.
+  // eagerly. Splitting emits it as its own chunk, and keeps the lazy imports that
+  // break the cycle between the task model and the agent.
   splitting: true,
   sourcemap: true,
   logLevel: "info",

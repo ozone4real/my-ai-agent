@@ -283,7 +283,7 @@ export async function deleteMessagesFrom(
 
 /** A tool invocation the agent has started. */
 export interface AgentToolCall {
-  /** Tool name as registered by its MCP server, e.g. "searxng_web_search". */
+  /** Tool name, e.g. "searxng_web_search". */
   tool: string;
   /** Arguments the model passed, when the run reports them. */
   args?: unknown;
@@ -304,8 +304,6 @@ export interface ElicitationRequest {
     properties?: Record<string, { type?: string; description?: string; enum?: string[] }>;
     required?: string[];
   };
-  mode?: string;
-  url?: string;
 }
 
 export type ElicitationAnswer =

@@ -1,4 +1,4 @@
-# Full stack: data stores, the agent's external dependencies, and the three
+# Full stack: data stores, the agent's external dependencies, and the two
 # Node services that share one image.
 #
 #   docker compose up -d --build                        production-ish
@@ -20,7 +20,6 @@ x-node-service: &node-service
     TZ: ${TZ:-Europe/London}
     MONGODB_URI: mongodb://mongo:27017/my-mcp-server?replicaSet=rs0
     REDIS_HOST: redis
-    APP_MCP_URL: http://app-mcp:8000/mcp
     SEARXNG_URL: http://searxng:8080
     # Resolved to an IP by docker/entrypoint.sh — Chrome's DevTools endpoint
     # rejects a Host header that isn't an IP or localhost.
@@ -152,33 +151,12 @@ services:
     depends_on:
       chrome: { condition: service_healthy }
 
-  # This project's own MCP server (tasks + run history). Its own service so the
-  # express container doesn't also start an in-process copy.
-  app-mcp:
-    <<: *node-service
-    command: ["node", "dist/app-mcp.js"]
-    environment:
-      <<: *node-env
-      APP_MCP_PORT: "8000"
-      # mcp-use binds 127.0.0.1 unless told otherwise, which makes it
-      # unreachable from sibling containers even though the port is "open".
-      HOST: 0.0.0.0
-      MCP_ALLOWED_HOSTS: app-mcp
-    healthcheck:
-      # 204 on the MCP endpoint means it is mounted and serving.
-      test: ["CMD", "node", "-e", "fetch('http://localhost:8000/mcp').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   server:
     <<: *node-service
     command: ["node", "dist/server.js"]
     environment:
       <<: *node-env
       PORT: "8080"
-      # app-mcp is a separate service here; don't start a second copy in-process.
-      START_APP_MCP: "false"
     ports:
       # Host port is configurable so it doesn't clash with a server you already
       # run locally on 8080. Container port stays fixed.
@@ -186,22 +164,15 @@ services:
     depends_on:
       mongo: { condition: service_healthy }
       redis: { condition: service_healthy }
-      # The agent cannot start at all if this is unreachable — one failed
-      # connector aborts every session, not just the task tools.
-      app-mcp: { condition: service_healthy }
       searxng: { condition: service_started }
       chrome: { condition: service_started }
 
   worker:
     <<: *node-service
     command: ["node", "dist/worker.js"]
-    environment:
-      <<: *node-env
-      START_APP_MCP: "false"
     depends_on:
       mongo: { condition: service_healthy }
       redis: { condition: service_healthy }
-      app-mcp: { condition: service_healthy }
       searxng: { condition: service_started }
       chrome: { condition: service_started }
 

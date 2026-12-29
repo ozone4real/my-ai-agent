@@ -1,7 +1,7 @@
-# One image for every Node service — server, worker and app MCP server run the
-# same build, just a different entrypoint.
+# One image for both Node services — server and worker run the same build, just a
+# different entrypoint.
 #
-# Pinned to .nvmrc; mcp-use requires >= 22.22.2.
+# Pinned to .nvmrc.
 FROM node:23.11.1-bookworm-slim AS base
 
 # The MCP servers are ordinary dependencies, so `npm ci` below installs them and
@@ -19,8 +19,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=1 \
 
 WORKDIR /app
 
-# tsx is not installed in the runtime stage; the shell-executor MCP server calls
-# out to git/curl, so those stay.
+# git and curl are for the agent's shell tool.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
@@ -51,9 +50,8 @@ RUN npm ci --omit=dev --ignore-scripts
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/host/dist ./host/dist
 
-# Read at runtime by servers_definition and the SPA handler.
-ENV UI_DIST_DIR=/app/host/dist \
-    COMMAND_EXECUTOR_ENTRY=/app/dist/command-executor.js
+# Read at runtime by the SPA handler.
+ENV UI_DIST_DIR=/app/host/dist
 
 # The filesystem MCP server's sandbox. Compose mounts over it.
 RUN mkdir -p /workspace

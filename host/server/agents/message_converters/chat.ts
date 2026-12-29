@@ -4,7 +4,7 @@
  *
  * `convert` goes LangChain -> stored, for persisting a conversation;
  * `toLangChainHistory` goes back, for feeding a stored conversation to the
- * agent as `externalHistory`.
+ * agent.
  *
  * Provider-agnostic despite the shape's origin: `{ role, content, tool_calls }`
  * is the OpenAI chat-completions format that DeepSeek and others adopted, and
@@ -16,11 +16,7 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages'
 import type { ToolCall } from '@langchain/core/messages'
 
-/**
- * The concrete message classes, rather than `@langchain/core`'s abstract
- * `BaseMessage`. This mirrors the union `@mcp-use/agent` accepts as
- * `externalHistory`, which the abstract type isn't assignable to.
- */
+/** The concrete message classes, rather than `@langchain/core`'s abstract `BaseMessage`. */
 export type LangChainMessage = SystemMessage | HumanMessage | AIMessage | ToolMessage
 
 // ---------------------------------------------------------------------------
@@ -253,9 +249,8 @@ function isLangChainMessage(message: unknown): message is LangChainMessage {
 }
 
 /**
- * Rebuild LangChain messages from stored ones, for replay as an
- * agent's `externalHistory`. Messages that are already LangChain — an agent's
- * own `conversationHistory`, say — pass through untouched.
+ * Rebuild LangChain messages from stored ones, for replay to an agent.
+ * Messages that are already LangChain pass through untouched.
  *
  * `reasoning_content` is deliberately dropped: providers reject stale reasoning
  * on a fresh turn, and it carries no information the assistant text and tool

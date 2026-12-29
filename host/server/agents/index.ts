@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { MCPAgent } from "@mcp-use/agent/langchain";
-import type { MCPServerConfig, LangChainAgentStep as AgentStep } from "@mcp-use/agent/langchain";
+import { createAgent, modelCallLimitMiddleware, toolErrorMiddleware, ToolInvocationError } from "langchain";
+import { HumanMessage } from "@langchain/core/messages";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatDeepSeek } from "@langchain/deepseek";
 import { ChatOpenRouter } from "@langchain/openrouter";
-import { MCPClient } from "@mcp-use/client";
-import ServersDefinition, { SERVER_TOOL_ALLOWLIST } from "../../../mcp_servers/servers_definition.js";
-import { handleElicitation } from "../services/elicitation.js";
+import { closeMcpServers, connectMcpServers } from "./mcp_client.js";
+import { askUser } from "./tools/ask_user.js";
+import { loadMcpTools } from "./tools/mcp.js";
+import { shell } from "./tools/shell.js";
+import { taskTools } from "./tools/tasks.js";
 import { convert, serialize, toLangChainHistory } from "./message_converters/chat.js";
 import type { ChatMessage, LangChainMessage } from "./message_converters/chat.js";
 import { UsageTracker } from "./usage.js";
@@ -22,14 +24,9 @@ export { ModelType } from "./models.js"
 /** A prior turn: LangChain messages or the stored DeepSeek JSON. Both work. */
 export type AgentMessage = ChatMessage | LangChainMessage
 
-export interface AgentStreamPayload {
-  phase: "done" | "working";
-  value: AgentStep | string
-}
-
 /** A tool invocation the agent has just started. */
 export interface AgentToolCall {
-  /** Tool name as registered by its MCP server, e.g. "searxng_web_search". */
+  /** Tool name, e.g. "searxng_web_search". */
   tool: string
   /** Arguments the model passed, when the run reports them. */
   args?: unknown
@@ -43,6 +40,9 @@ export type AgentStreamEventPayload =
   | { phase: "reasoning"; content: string }
   | { phase: "working"; content: AgentToolCall }
   | { phase: "done"; content: string }
+
+/** Model calls one run may make before it fails. */
+const MAX_STEPS = 200
 
 /** How much reasoning to gather before emitting a payload. */
 const REASONING_CHUNK_WORDS = 10
@@ -85,7 +85,7 @@ export interface AgentOptions {
   /**
    * Whether the model call itself is streamed. Defaults to true.
    *
-   * This is the HTTP request, not `Agent.streamEvents` — LangChain sends
+   * This is the HTTP request, not {@link Agent.streamEvents} — LangChain sends
    * `stream: true` whenever the model is built with it, and consumes the SSE
    * internally even for `run()`. A long-lived response body is what gets cut by
    * a mid-stream reset ("TypeError: terminated", cause ECONNRESET), and the SDK
@@ -120,54 +120,24 @@ const OPERATING_INSTRUCTIONS = (() => {
   }
 })()
 
+/** Bad arguments arrive wrapped with a stack trace; the model needs only the reason. */
+const describeToolError = (error: unknown): string => {
+  const cause = ToolInvocationError.isInstance(error) ? error.toolError : error
+  return `Error: ${cause instanceof Error ? cause.message : String(cause)}`
+}
+
 export class Agent {
-  public agent: MCPAgent
-  private llm: ChatDeepSeek | ChatAnthropic | ChatOpenRouter
+  private readonly llm: ChatDeepSeek | ChatAnthropic | ChatOpenRouter
+  private readonly systemPrompt: string
+  /** Whether the model takes images in tool results; only Anthropic's API does. */
+  private readonly readsImages: boolean
+  private messages: LangChainMessage[] = []
   public readonly usage: UsageTracker
-
-  public mcpServers: Record<string, MCPServerConfig> = ServersDefinition
-
-  /**
-   * One client for the whole process, shared by every agent.
-   *
-   * Connecting the MCP servers spawns a child process each and takes 9-28s
-   * An agent with its own client pays that per request;
-   * over a shared one, `initialize()` finds the sessions
-   * already open and returns in ~20-130ms.
-   *
-   * Only the connectors are shared. Each agent still gets its own system
-   * message, tool bindings and history, so per-conversation
-   * `additionalInstructions` still work.
-   */
-  private static sharedClient = new MCPClient({
-    mcpServers: {
-      ...ServersDefinition,
-      // Only our own server may put a question to the user. A tool can answer a
-      // call with "input required"; the client collects the answer and retries
-      // the call itself, so the agent only ever sees the finished result — see
-      // services/elicitation.ts for who gets asked.
-      //
-      // Set here rather than in servers_definition so that file stays free of
-      // host imports, and rather than as a client-wide default so a third-party
-      // server can't prompt your users.
-      app: { ...ServersDefinition.app, onElicitation: handleElicitation },
-    },
-  })
-
-  /**
-   * The connect in flight, if any. Shared so concurrent callers wait on one
-   * connect rather than each starting their own.
-   */
-  private static connecting: Promise<void> | null = null
-
-  /** Whether this agent has built its tools from the shared sessions yet. */
-  private initialized = false
 
   /**
    * An agent with Settings applied; explicit options win.
    *
-   * A factory because settings come from Mongo and the constructor has to build
-   * the MCPAgent synchronously.
+   * A factory because settings come from Mongo and a constructor can't await.
    */
   static async withSettings(options: AgentOptions = {}): Promise<Agent> {
     const { loadSettings } = await import("../models/settings.js")
@@ -202,199 +172,75 @@ export class Agent {
 
     this.usage = new UsageTracker(usageLabel)
 
-    const llm = new Model({
+    this.llm = new Model({
       model: latestModelId(model),
       maxTokens: 10000,
       apiKey: process.env[apiKeyEnv],
       streaming,
       callbacks: [this.usage],
     })
-
-    this.llm = llm
-
-    this.agent = new MCPAgent({
-      llm,
-      client: Agent.sharedClient,
-      maxSteps: 200,
-      // The only way in: a SystemMessage in `externalHistory` is silently
-      // discarded, since that array is filtered to human/AI/tool messages.
-      additionalInstructions: this.buildContextInstructions({ conversationId, preferredName, userInstructions }),
-    })
+    this.readsImages = family.provider === "anthropic"
+    this.systemPrompt = this.buildSystemPrompt({ conversationId, preferredName, userInstructions })
   }
 
   /**
-   * Connect any MCP server that has no active session. Safe to call repeatedly:
-   * once every server is up it returns straight away. Call it at boot so the
-   * first request doesn't wear the cost.
-   *
-   * Checks the sessions every time rather than memoising the first connect,
-   * because sessions can go away. Leaving the reconnect to mcp-use is a race:
-   * an agent's `initialize()` only reconnects when it finds *no* sessions, so an
-   * agent that starts while another is halfway through reconnecting takes the
-   * partial set and runs without the rest. Brevo connects late, so its email
-   * tool was the one that went missing.
+   * Connect the MCP servers. Call it at boot so the first request doesn't wait
+   * for them to start; every run reconnects any that have gone away.
    */
-  static warmup(): Promise<void> {
-    if (!Agent.connecting && Agent.missingServers().length === 0) return Promise.resolve()
-
-    // Cleared either way, so a failed connect is retried by the next caller
-    // instead of every later call getting the same rejection.
-    Agent.connecting ??= Agent.connectMissing().finally(() => {
-      Agent.connecting = null
-    })
-    return Agent.connecting
-  }
-
-  /** Configured servers without an active session. */
-  private static missingServers(): string[] {
-    const active = Agent.sharedClient.activeSessions
-    return Agent.sharedClient.getServerNames().filter((name) => !active.includes(name))
-  }
-
-  /** In config order, one at a time, as `createAllSessions()` does. */
-  private static async connectMissing(): Promise<void> {
-    for (const server of Agent.missingServers()) {
-      await Agent.sharedClient.createSession(server)
-    }
-    await Agent.resolveDisallowedTools()
-  }
-
-  /**
-   * Tool names withheld from every agent, derived once the servers are up.
-   *
-   * mcp-use offers only a denylist, so an allowlist has to be inverted against
-   * what each server actually publishes — which is only knowable after
-   * connecting, and changes when a provider adds tools.
-   */
-  private static disallowedTools: string[] = []
-
-  /**
-   * Turn {@link SERVER_TOOL_ALLOWLIST} into the denylist mcp-use takes.
-   *
-   * Best-effort: a server that won't list its tools keeps all of them, which
-   * costs tokens but leaves the agent working.
-   */
-  private static async resolveDisallowedTools(): Promise<void> {
-    const withheld: string[] = []
-
-    for (const [server, keep] of Object.entries(SERVER_TOOL_ALLOWLIST)) {
-      const session = Agent.sharedClient.getSession(server)
-      if (!session) continue
-
-      try {
-        const names = (await session.connector.listTools()).map((tool) => tool.name)
-        withheld.push(...names.filter((name) => !keep.includes(name)))
-
-        const missing = keep.filter((name) => !names.includes(name))
-        if (missing.length) {
-          console.warn(`${server}: allowlisted tools not published: ${missing.join(", ")}`)
-        }
-      } catch (err) {
-        console.warn(
-          `${server}: could not list tools, so all of them stay available: ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        )
-      }
-    }
-
-    Agent.disallowedTools = withheld
-    if (withheld.length) console.log(`Withholding ${withheld.length} unused MCP tools`)
-  }
-
-  /**
-   * Withhold the unused tools from this agent.
-   *
-   * After warmup, before `initialize()`: that is when mcp-use builds the tool
-   * list, and the list is filtered as it is built.
-   */
-  private applyToolFilter(): void {
-    if (Agent.disallowedTools.length) this.agent.setDisallowedTools(Agent.disallowedTools)
-  }
-
-  /**
-   * Connect, filter, and build this agent's tools. Every run goes through here.
-   *
-   * The runs below pass `manageConnector: false`, which is why this initialises
-   * the agent itself. With `true`, mcp-use calls `close()` when a run throws,
-   * and on a shared client that closes every session. That ends the other
-   * agents' in-flight runs, and later runs can start with some servers missing.
-   * The shared client is closed only at shutdown.
-   */
-  private async prepare(): Promise<void> {
-    await Agent.warmup()
-    this.applyToolFilter()
-    if (this.initialized) return
-    await Agent.refreshAppTools()
-    await this.agent.initialize()
-    this.initialized = true
-  }
-
-  /**
-   * Re-read our own server's tools, output schemas included.
-   *
-   * The client keeps the tool list from when it connected, and validates every
-   * result against it. A deploy replaces app-mcp under the long-lived web and
-   * worker processes, so a field added to a tool's output then fails with
-   * "does not match the tool's output schema" until they restart — and new or
-   * removed tools aren't seen either.
-   *
-   * Best-effort: if the server can't be reached the run keeps the list it has.
-   */
-  private static async refreshAppTools(): Promise<void> {
-    const session = Agent.sharedClient.getSession("app")
-    if (!session) return
-    try {
-      // "refresh" re-fetches and replaces the cached list the results are checked
-      // against. mcp-use passes the option through but types it more narrowly.
-      const refresh = { cacheMode: "refresh" } as Parameters<typeof session.listTools>[0]
-      const tools = await session.listTools(refresh)
-      // What agents are built from. mcp-use only updates it on a list_changed
-      // notification, which a replaced server never sends.
-      ;(session.connector as unknown as { toolsCache: unknown[] }).toolsCache = tools
-    } catch (err) {
-      console.warn(`app: could not refresh tools: ${err instanceof Error ? err.message : String(err)}`)
-    }
+  static async warmup(): Promise<void> {
+    await connectMcpServers()
   }
 
   /** Disconnect every MCP server. Process shutdown only — this is shared state. */
   static async shutdown(): Promise<void> {
-    await Agent.sharedClient.close()
+    await closeMcpServers()
   }
 
-  async run(prompt: string, context: AgentMessage[] = []) {
-    await this.prepare()
-    const result = await this.agent.run({
-      prompt,
-      manageConnector: false,
-      externalHistory: toLangChainHistory(context)
+  private async buildExecutor() {
+    return createAgent({
+      model: this.llm,
+      tools: [...taskTools, askUser, shell, ...(await loadMcpTools(this.readsImages))],
+      systemPrompt: this.systemPrompt,
+      middleware: [
+        modelCallLimitMiddleware({ runLimit: MAX_STEPS, exitBehavior: "error" }),
+        // A failed tool is something for the model to work around, not the end
+        // of the run.
+        toolErrorMiddleware({ onError: describeToolError }),
+      ],
     })
-    return result;
   }
-  async *stream(prompt: string, context: AgentMessage[] = []): AsyncGenerator<AgentStreamPayload> {
-    await this.prepare()
-    const stream = this.agent.stream({
-      prompt,
-      manageConnector: false,
-      externalHistory: toLangChainHistory(context),
-    })
 
-    while(true) {
-      const { done, value } = await stream.next();
-      if(done) {
-        yield({ phase: "done", value })
-        break
-      }
-      yield({ phase: "working", value })
+  /** A step is a model call, its middleware and its tools, so allow for each. */
+  private static readonly RECURSION_LIMIT = MAX_STEPS * 5
+
+  /**
+   * Run a turn to the end and return the reply.
+   *
+   * The turn's messages are recorded as they arrive, so a run that throws still
+   * leaves {@link Agent.serializedConversationHistory} holding what it did.
+   */
+  async run(prompt: string, context: AgentMessage[] = []): Promise<string> {
+    const history = toLangChainHistory(context)
+    const message = new HumanMessage(prompt)
+    this.messages = [message]
+
+    const executor = await this.buildExecutor()
+    const states = await executor.stream(
+      { messages: [...history, message] },
+      { streamMode: "values", recursionLimit: Agent.RECURSION_LIMIT }
+    )
+    for await (const state of states) {
+      this.messages = state.messages.slice(history.length) as LangChainMessage[]
     }
+
+    return this.messages.at(-1)?.text || "No output generated"
   }
 
   /**
    * Stream a turn as reasoning, tool calls, and a final answer.
    *
-   * Unlike {@link Agent.stream}, which only yields completed tool steps, this
-   * reads the underlying LangChain v2 event stream and so can surface the
-   * model's thinking as it happens.
+   * Reads LangChain's v2 event stream, so it can surface the model's thinking as
+   * it happens.
    */
   async *streamEvents(
     prompt: string,
@@ -432,13 +278,13 @@ export class Agent {
       }
     }
 
-    await this.prepare()
+    const executor = await this.buildExecutor()
+    const events = executor.streamEvents(
+      { messages: [...toLangChainHistory(context), new HumanMessage(prompt)] },
+      { version: "v2", recursionLimit: Agent.RECURSION_LIMIT }
+    )
 
-    for await (const event of this.agent.streamEvents({
-      prompt,
-      manageConnector: false,
-      externalHistory: toLangChainHistory(context),
-    })) {
+    for await (const event of events) {
       switch (event.event) {
         case "on_chat_model_start":
           turnText = ""
@@ -487,53 +333,31 @@ export class Agent {
     // Nothing follows but `done`, so anything still buffered goes out now.
     yield* drainReasoning(true)
 
-    // Fall back to the last thing the model said, so a run that ends on a
-    // tool-calling turn (hitting maxSteps, say) still terminates with a reply
-    // rather than silence.
+    // Fall back to the last thing the model said, so a run whose final turn has
+    // no text still terminates with a reply rather than silence.
     yield { phase: "done", content: finalText || lastText }
   }
 
-  /**
-   * Drop this agent's per-run state. Not `agent.close()` — that closes the
-   * shared client's sessions out from under every other agent.
-   */
+  /** Drop the last run's messages. */
   cleanup() {
-    this.agent.clearConversationHistory()
+    this.messages = []
   }
 
   /**
-   * The thread so far, in the shape `externalHistory` takes — so it can be fed
-   * straight back into {@link Agent.run} / {@link Agent.stream} /
-   * {@link Agent.streamEvents} as their `context`.
-   */
-  get conversationHistory(): LangChainMessage[] {
-    return this.agent.getConversationHistory() as LangChainMessage[]
-  }
-
-  /**
-   * The same thread as plain DeepSeek/OpenAI JSON, for persisting. Unlike
-   * {@link Agent.conversationHistory} these are inert objects, not LangChain
-   * class instances, so they survive a round trip through a database.
-   *
-   * The system message is left out. It is generated fresh on every run from the
-   * live tool list and {@link AgentOptions.conversationId}, so a stored copy is
-   * both stale and enormous — it is the bulk of a transcript, and repeats every
-   * tool description verbatim. Nothing wants it back either: `externalHistory`
-   * discards system messages, so replaying one is a no-op.
+   * The last {@link Agent.run}'s messages as plain chat-completions JSON, for
+   * persisting: inert objects that survive a round trip through a database.
    */
   get serializedConversationHistory(): AgentMessage[] {
-    return convert(serialize(this.conversationHistory)).filter(
-      (message) => message.role !== "system"
-    )
+    return convert(serialize(this.messages))
   }
 
   /** Operating rules first, then run-scoped facts, then the user's own. */
-  private buildContextInstructions ({
+  private buildSystemPrompt({
     conversationId,
     preferredName,
     userInstructions,
   }: Pick<AgentOptions, "conversationId" | "preferredName" | "userInstructions">): string {
-  // First: the operating rules are the baseline everything else sits on.
+    // First: the operating rules are the baseline everything else sits on.
     const parts: string[] = [OPERATING_INSTRUCTIONS]
 
     if (preferredName) {
@@ -602,8 +426,8 @@ export class Agent {
   }
 
   /**
-   * LangChain reports tool args as `{ input: ... }`, and for MCP tools the inner
-   * value is the raw JSON string. Unwrap both; anything else passes through.
+   * LangChain reports tool args as `{ input: ... }`, where the inner value is the
+   * raw JSON string. Unwrap both; anything else passes through.
   */
   private readToolArgs (input: unknown): unknown {
     const unwrapped =

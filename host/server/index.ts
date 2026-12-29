@@ -89,57 +89,17 @@ connectDB()
     }
   })
 
-/**
- * Start the app MCP server alongside the host.
- *
- * Unlike the stdio servers it must already be listening — otherwise
- * `createAllSessions` throws and *every* agent turn fails, not just task tools.
- * EADDRINUSE just means `npm run app-mcp` already owns the port.
- */
-async function startAppMcpServer() {
-  // Its own service in Docker; this copy must stay off or you get two.
-  if (process.env.START_APP_MCP === "false") {
-    console.log("Application MCP Server: expected as a separate service");
-    return;
-  }
-
-  const url = new URL(process.env.APP_MCP_URL ?? "http://localhost:8000/mcp");
-  const port = Number(url.port || 80);
-  try {
-    const { default: appMcp } = await import("../../mcp_servers/index.js");
-    await appMcp.listen(port);
-    console.log(`Application MCP Server on ${url.origin}/mcp`);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "EADDRINUSE") {
-      console.log(`Application MCP Server already running on ${url.origin}/mcp`);
-      return;
-    }
-    console.warn(
-      `Application MCP Server failed to start — the agent's task tools will be ` +
-        `unavailable and agent runs will fail until it is up: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-    );
-  }
-}
-
-// Warm the shared MCP connectors after the app server is listening — it is one
-// of them, and a connector that can't connect fails every agent turn. Doing it
-// here moves the 9-28s of `npx` spawning off the first request.
-void startAppMcpServer().then(async () => {
-  const started = Date.now();
-  try {
-    await Agent.warmup();
-    console.log(`MCP servers connected in ${Date.now() - started}ms`);
-  } catch (err) {
+// Connect the MCP servers off the first request; starting them takes seconds.
+const warming = Date.now();
+void Agent.warmup()
+  .then(() => console.log(`MCP servers connected in ${Date.now() - warming}ms`))
+  .catch((err: unknown) =>
     console.warn(
       `Could not connect the MCP servers; the first agent turn will retry: ${
         err instanceof Error ? err.message : String(err)
       }`
-    );
-  }
-});
+    )
+  );
 
 const shutdown = async (signal: string) => {
   console.log(`\n${signal} received, closing MCP servers…`);

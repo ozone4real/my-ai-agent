@@ -1,8 +1,6 @@
-// Wire shapes for Task and TaskRun, shared by the REST routes and the MCP
-// server so they can't drift. The output shapes double as MCP `outputSchema`.
+// Wire shapes for Task and TaskRun, shared by the REST routes and the agent's
+// task tools so they can't drift.
 
-// The `.js` extensions are load-bearing: mcp_servers/ imports this under
-// NodeNext, which won't guess them. Bundler resolution accepts them too.
 import { z } from "zod";
 import { MODEL_CHOICES, ModelType } from "../agents/model_types.js";
 import { CREATORS, type TaskDocument } from "../models/task.js";
