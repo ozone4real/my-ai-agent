@@ -1,7 +1,19 @@
-// The MCP servers the agent connects to. Hosts and paths are env-driven so the
-// same definition works natively and in a container.
+// The external MCP servers the agent connects to. Hosts and paths are env-driven
+// so the same definition works natively and in a container.
+//
+// The app's own tools (tasks, shell, ask-user) aren't here: they run in-process,
+// from host/server/agents/tools.
 
 import path from "node:path";
+
+export interface McpServer {
+  command: string;
+  args: string[];
+  /** All it gets beyond PATH, HOME and the like — not this process's secrets. */
+  env?: Record<string, string>;
+  /** Directories the server is told it may use. */
+  roots?: { uri: string; name: string }[];
+}
 
 /**
  * An installed MCP server's entry point.
@@ -45,9 +57,7 @@ const CHROME_URL = process.env.CHROME_URL ?? "http://127.0.0.1:9222";
  * catalogue is a per-call tax. Brevo alone publishes 282 tools — 408k
  * characters, roughly 102k tokens — against the one used to send a report.
  *
- * A server absent from this map keeps all of its tools. mcp-use only offers a
- * denylist, so {@link Agent.warmup} turns each entry into "everything this
- * server exposes except these" once the tools are known.
+ * A server absent from this map keeps all of its tools.
  */
 export const SERVER_TOOL_ALLOWLIST: Record<string, string[]> = {
   brevo: ["transac_templates_send_transac_email"],
@@ -73,21 +83,11 @@ export const SERVER_TOOL_ALLOWLIST: Record<string, string[]> = {
   ],
 };
 
-export default {
-  // This project's own server (tasks + run history), started by `npm run app-mcp`.
-  // A `url` because mcp-use v2 has no stdio transport — it must already be up.
-  app: {
-    url: process.env.APP_MCP_URL ?? "http://localhost:8000/mcp",
-  },
+const servers: Record<string, McpServer> = {
   filesystem: {
     command: "node",
     args: [serverBin("mcp-server-filesystem"), FILESYSTEM_ROOT],
   },
-  // Spawned as a child process. From source that means running the TS through
-  // tsx; from a build it is a plain JS file, so the entry is env-driven.
-  shellCommandExecutor: process.env.COMMAND_EXECUTOR_ENTRY
-    ? { command: "node", args: [process.env.COMMAND_EXECUTOR_ENTRY] }
-    : { command: "npx", args: ["tsx", "mcp_servers/command_executor.ts"] },
   chromedevtools: {
     command: "node",
     args: [
@@ -150,4 +150,6 @@ export default {
       SEARCH_CACHE_TTL_MS: "300000",
     },
   },
-}
+};
+
+export default servers;

@@ -25,9 +25,7 @@
     }
   },
   "include": [
-    "mcp_servers/**/*",
-    "examples/**/*",
-    ".mcp-use/**/*.d.ts"
+    "mcp_servers/**/*"
   ],
   "exclude": [
     "node_modules",

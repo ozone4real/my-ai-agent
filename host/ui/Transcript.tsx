@@ -38,7 +38,7 @@ function formatArgs(args?: string): string {
   }
 }
 
-/** Tool results are raw `CallToolResult`; dig the text out of the envelope. */
+/** Older runs stored a tool result as a raw `CallToolResult`; dig out its text. */
 function readToolContent(raw: string): string {
   try {
     const parsed = JSON.parse(raw);

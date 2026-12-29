@@ -8,7 +8,7 @@ import type {
 } from "mongoose";
 import { CronExpressionParser } from "cron-parser";
 import ApplicationJob from "../jobs/application_job.js";
-// Leaf module — keeps LangChain out of the app MCP server, which imports this.
+// Leaf module — naming a model shouldn't load LangChain.
 import { MODEL_CHOICES } from "../agents/model_types.js";
 
 export const CREATORS = ["user", "assistant"] as const;
@@ -104,9 +104,8 @@ TaskSchema.pre('save', function () {
 });
 
 TaskSchema.post('save', async function (task: TaskDocument) {
-  // Imported here, not at the top: agentic_job pulls in the whole agent runtime
-  // (LangChain, MCPClient), and the app MCP server imports this model without
-  // ever running an agent.
+  // Imported here, not at the top: agentic_job pulls in the whole agent runtime,
+  // whose task tools import this model.
   const { default: AgenticJob } = await import("../jobs/agentic_job.js")
 
   const queue = new AgenticJob().queue

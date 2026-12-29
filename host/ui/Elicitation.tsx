@@ -31,32 +31,6 @@ export function Elicitation({
     .filter(([name]) => required.has(name) && !(values[name] ?? "").trim())
     .map(([name]) => name);
 
-  // A URL question isn't answered here — the user acts elsewhere and then says
-  // whether it worked.
-  if (request.mode === "url" && request.url) {
-    return (
-      <div className="elicitation">
-        <p className="elicitation-message">{request.message}</p>
-        <a className="btn new" href={request.url} target="_blank" rel="noopener noreferrer">
-          Open link
-        </a>
-        <div className="elicitation-actions">
-          <button
-            className="btn new"
-            disabled={answering}
-            onClick={() => onAnswer({ action: "accept", content: {} })}
-          >
-            <Check size={16} />
-            {answering ? "Sending…" : "Done"}
-          </button>
-          <button className="btn" disabled={answering} onClick={() => onAnswer({ action: "decline" })}>
-            Skip
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <form
       className="elicitation"

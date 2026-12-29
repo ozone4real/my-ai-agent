@@ -2,7 +2,7 @@ import { Job } from "bullmq";
 import type { Types } from "mongoose";
 import ApplicationJob, { JobQueueName } from "./application_job.js";
 import { TaskModel, type TaskDocument } from "../models/task.js";
-import { Agent, type AgentMessage, type AgentToolCall } from "../agents/index.js";
+import { Agent, type AgentMessage } from "../agents/index.js";
 import type { ModelType } from "../agents/model_types.js";
 import type { ChatToolCall } from "../agents/message_converters/chat.js";
 import { STATUSES, TaskRunModel } from "../models/task_run.js";
@@ -17,16 +17,10 @@ export default class AgenticJob extends ApplicationJob {
   /** Runs that got as far as recording an outcome, either way. */
   private static readonly FINISHED: Status[] = ["success", "failed"]
 
-  /**
-   * Opens the note left on a run that ended by throwing.
-   *
-   * Load-bearing: a note with nothing after it is all a bare failure has to
-   * say, and replaying "the agent hit a recursion limit" into later runs is
-   * noise at best. {@link isBareFailure} matches on this.
-   */
+  /** Opens the note left on a run that ended by throwing. {@link isBareFailure} matches on it. */
   private static readonly FAILURE_NOTE = "This run did not finish."
 
-  /** Introduces the work a failed run got through before it died. */
+  /** In failure notes written before failed runs kept their messages. */
   private static readonly STEPS_HEADING = "Before failing, it took these steps:"
 
   /**
@@ -69,30 +63,18 @@ export default class AgenticJob extends ApplicationJob {
     let status: Status = "failed"
     let failure: string | null = null
 
-    // Streamed rather than `run()` so the steps are in hand when it throws.
-    // mcp-use commits the turn's messages to history in one batch after the
-    // loop, so a run that dies leaves `serializedConversationHistory` empty —
-    // and a run can die *after* doing its work, as one did after emailing a job
-    // application. Collecting steps as they arrive is the only record of that.
-    const steps: AgentToolCall[] = []
-
     try {
-      for await (const payload of agent.stream(task.prompt, context)) {
-        if (payload.phase === "working") AgenticJob.recordStep(steps, payload.value)
-      }
+      await agent.run(task.prompt, context)
       status = "success"
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error)
-      console.error(`Task ${task._id} run failed after ${steps.length} step(s):`, error)
+      console.error(`Task ${task._id} run failed after ${agent.usage.totals.calls} model call(s):`, error)
       // Rethrown so BullMQ retries; the run row is written first regardless.
       throw error
     } finally {
-      // Nothing to release: the agent is unreachable after this and gets
-      // collected with its history. Never agent.close() — the MCP connectors
-      // are shared process-wide and closing them ends every in-flight run.
       await taskRun.updateOne({
         status,
-        transcript: JSON.stringify(this.transcriptFor(agent, failure, steps)),
+        transcript: JSON.stringify(this.transcriptFor(agent, failure)),
         usage: {
           ...agent.usage.totals,
           replayedChars: String(context[0]?.content ?? "").length,
@@ -100,24 +82,6 @@ export default class AgenticJob extends ApplicationJob {
         },
       })
     }
-  }
-
-  /**
-   * Append a step, unless it repeats one already seen.
-   *
-   * The stream re-yields steps it has already emitted — one `echo` produced
-   * five identical payloads in testing — so this keys on the call itself.
-   * A genuine repeat of the same tool with the same arguments collapses too,
-   * which for a record of what a run did is no loss.
-   */
-  private static recordStep(steps: AgentToolCall[], value: unknown): void {
-    const action = (value as { action?: { tool?: string; toolInput?: unknown } })?.action
-    if (!action?.tool) return
-
-    const call = { tool: action.tool, args: action.toolInput }
-    const key = `${call.tool}|${JSON.stringify(call.args ?? null)}`
-    if (steps.some((s) => `${s.tool}|${JSON.stringify(s.args ?? null)}` === key)) return
-    steps.push(call)
   }
 
   /**
@@ -317,47 +281,35 @@ export default class AgenticJob extends ApplicationJob {
   /**
    * What to store for this run.
    *
-   * mcp-use commits a turn's messages to history in one batch *after* the loop
-   * finishes, so a run that throws — hitting the step limit, losing the
-   * connection — leaves the history empty and would otherwise be recorded as
-   * `[]`. Appending the error means the next run learns something from the
-   * attempt instead of replaying nothing.
+   * A run can die *after* doing its work, as one did after emailing a job
+   * application, so a failed run keeps its messages too. The note tells the
+   * next run how it ended.
    */
-  private transcriptFor(
-    agent: Agent,
-    failure: string | null,
-    steps: AgentToolCall[]
-  ): AgentMessage[] {
+  private transcriptFor(agent: Agent, failure: string | null): AgentMessage[] {
     const history = agent.serializedConversationHistory
     if (!failure) return history
 
-    const note = [`${AgenticJob.FAILURE_NOTE} It failed with: ${failure}`]
-    if (steps.length) {
-      note.push(
-        "",
-        AgenticJob.STEPS_HEADING,
-        ...steps.map((s) => `- ${s.tool} ${JSON.stringify(s.args ?? {})}`),
-        "",
-        "Whether each one took effect is unrecorded; treat them as attempted, not confirmed."
-      )
-    }
-
-    return [...history, { role: "assistant", content: note.join("\n") }]
+    const content =
+      `${AgenticJob.FAILURE_NOTE} It failed with: ${failure}\n\n` +
+      "Treat its tool calls as attempted, not confirmed."
+    return [...history, { role: "assistant", content }]
   }
 
   /**
-   * A failed run that recorded nothing but the fact that it failed.
+   * A failed run that did nothing: only its prompt and the failure note.
    *
-   * Replaying "the agent hit a recursion limit" tells the next run nothing and
-   * costs it a slot in the window, so these are skipped. Anything else on a
-   * failed run is kept — including notes added by hand to a run's transcript.
+   * Replaying "the provider was down" tells the next run nothing, so these are
+   * skipped. Anything else on a failed run is kept — including notes added by
+   * hand to a run's transcript.
    */
   private static isBareFailure(messages: AgentMessage[]): boolean {
-    if (messages.length !== 1) return false
-    const content = String((messages[0] as { content?: unknown })?.content ?? "")
-    return (
-      content.startsWith(AgenticJob.FAILURE_NOTE) &&
-      !content.includes(AgenticJob.STEPS_HEADING)
-    )
+    return messages.every((message) => {
+      const { role, content } = message as { role?: unknown; content?: unknown }
+      const text = String(content ?? "")
+      return (
+        role === "user" ||
+        (text.startsWith(AgenticJob.FAILURE_NOTE) && !text.includes(AgenticJob.STEPS_HEADING))
+      )
+    })
   }
 }

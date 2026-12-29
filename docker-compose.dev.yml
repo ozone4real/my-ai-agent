@@ -37,14 +37,6 @@ services:
       - ./mcp_servers:/app/mcp_servers
     command: ["node", "--import", "tsx", "--watch", "host/server/workers/index.ts"]
 
-  app-mcp:
-    <<: *dev-build
-    volumes:
-      - ./workspace:/workspace
-      - ./host:/app/host
-      - ./mcp_servers:/app/mcp_servers
-    command: ["node", "--import", "tsx", "--watch", "mcp_servers/serve.ts"]
-
   # Vite, proxying /api to the express service. `--host` is required or it binds
   # to loopback inside the container and nothing reaches it.
   web:

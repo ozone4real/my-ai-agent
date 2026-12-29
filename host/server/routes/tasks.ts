@@ -172,7 +172,7 @@ router.post("/:task_id/runs", async (req: Request, res: Response) => {
 /**
  * Delete one run of a task.
  *
- * App server only — deliberately not an MCP tool. A failed run is given to the
+ * API only — deliberately not an agent tool. A failed run is given to the
  * next one, so letting the agent delete runs would let it edit its own record
  * of what it did.
  *

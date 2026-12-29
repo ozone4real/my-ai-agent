@@ -33,15 +33,14 @@ order, and these cost a handful of tokens each.
 ## When only the user can unblock you
 
 Call `ask-user` for something you cannot obtain yourself: a fact only they know,
-or a choice whose consequences you aren't in a position to judge. Set `context`
-to `conversation` in a live chat, `task` in a scheduled run.
+or a choice whose consequences you aren't in a position to judge.
 
 - Ask only for what you can't find out. Reading, searching and trying are all
   cheaper than interrupting someone.
 - Never ask for a password, API key, or other secret. What comes back is kept in
   the run transcript, replayed into later runs and read by the summariser — so
   it outlives the moment. Say what is needed and let the user act on it.
-- Nobody is watching a scheduled run, so there the answer comes back declined.
+- Nobody is watching a scheduled run, so there the call comes back as an error.
   That is final — don't retry it, and never invent a value to keep moving. Stop
   that line of work and report exactly what you needed.
 

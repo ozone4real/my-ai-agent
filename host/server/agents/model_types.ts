@@ -1,9 +1,8 @@
 // The model catalogue as plain data — deliberately free of imports.
 //
 // `agents/models.ts` maps these to LangChain classes, which drags in the whole
-// provider runtime. Mongoose models and the MCP server only need the *names*,
-// so they import this instead and the app MCP server's bundle stays free of
-// LangChain.
+// provider runtime. Mongoose models and the API schemas only need the *names*,
+// so they import this instead.
 
 /**
  * A model family the agent can run on, e.g. "claude-opus" rather than
@@ -120,7 +119,7 @@ export function familyOf(id: string): ModelType | undefined {
  *
  * Free on OpenRouter means rate-limited by request, not metered by token: a
  * daily request cap the agent can exhaust in a handful of runs, since one run
- * spends up to `maxSteps` model calls. Expect 429s mid-run rather than a bill.
+ * spends up to `MAX_STEPS` model calls. Expect 429s mid-run rather than a bill.
  *
  * It usually also means the prompt is retained for training by the provider.
  * So treat a free model as unsuitable for anything you would not publish.

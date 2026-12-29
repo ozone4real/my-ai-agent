@@ -11,30 +11,6 @@ image: your-dockerhub-user/my-ai-agent
 servers:
   web:
     - 203.0.113.10
-  # This project's own MCP server (tasks + run history). Its own service so the
-  # express container doesn't also start an in-process copy.
-  app-mcp:
-    hosts:
-      - 203.0.113.10
-    cmd: node dist/app-mcp.js
-    options:
-      # Role containers are named <service>-<role>-<version>, so the name changes
-      # every deploy and APP_MCP_URL below could never resolve. A fixed alias on
-      # the kamal network gives it the stable DNS name compose got for free.
-      network-alias: app-mcp
-    env:
-      clear:
-        APP_MCP_PORT: "8000"
-        # mcp-use binds 127.0.0.1 unless told otherwise, which makes it
-        # unreachable from sibling containers even though the port is "open".
-        HOST: 0.0.0.0
-        MCP_ALLOWED_HOSTS: app-mcp
-    # options:
-    #   # 204 on the MCP endpoint means it is mounted and serving.
-    #   health-cmd: "node -e fetch('http://localhost:8000/mcp').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
-    #   health-interval: 5s
-    #   health-timeout: 5s
-    #   health-retries: 20
   worker:
     hosts:
       - 203.0.113.10
@@ -85,7 +61,6 @@ env:
     # defaults survive as literal strings and land in the container verbatim.
     TZ: <%= ENV.fetch("TZ", "Europe/London") %>
     REDIS_HOST: redis
-    APP_MCP_URL: http://app-mcp:8000/mcp
     SEARXNG_URL: http://searxng:8080
     # Resolved to an IP by docker/entrypoint.sh — Chrome's DevTools endpoint
     # rejects a Host header that isn't an IP or localhost.
@@ -96,7 +71,6 @@ env:
     # so a generated file lands outside the filesystem tool's reach and outside
     # the only directory Chrome shares — which breaks browser uploads.
     AGENT_CWD: /workspace
-    START_APP_MCP: "false"
     # HTTP Basic auth on the web server. The server refuses to boot in
     # production without both of these.
     LOGIN_USER: <%= ENV.fetch("LOGIN_USER", "admin") %>
@@ -121,7 +95,7 @@ env:
 #   user: app
 
 # The agent's sandbox (AGENT_FILESYSTEM_ROOT). A named volume rather than
-# nothing, so web, worker and app-mcp see the same files and a deploy doesn't
+# nothing, so web and worker see the same files and a deploy doesn't
 # discard whatever a task wrote.
 volumes:
   - "agent_workspace:/workspace"

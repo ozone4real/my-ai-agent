@@ -3,7 +3,7 @@ import { ChatDeepSeek } from "@langchain/deepseek";
 import { ChatOpenRouter } from "@langchain/openrouter";
 
 // The ids themselves live in a leaf module with no imports, so Mongoose models
-// and the MCP server can validate against them without pulling in LangChain.
+// and the API schemas can validate against them without pulling in LangChain.
 import type { Provider } from "./model_types.js";
 export { ModelType, MODEL_CHOICES, MODEL_FAMILIES, FREE_MODELS } from "./model_types.js";
 
@@ -15,7 +15,7 @@ export { ModelType, MODEL_CHOICES, MODEL_FAMILIES, FREE_MODELS } from "./model_t
  * call is billed as fresh input.
  *
  * That is expensive here: the tool schemas and the operating instructions
- * render ahead of everything, are byte-identical across a run, and `maxSteps`
+ * render ahead of everything, are byte-identical across a run, and `MAX_STEPS`
  * lets one run re-send them a hundred times. Cache reads are ~0.1x input.
  *
  * Injected via `invocationParams` rather than the constructor because the
