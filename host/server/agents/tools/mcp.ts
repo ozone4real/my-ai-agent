@@ -1,5 +1,6 @@
 // The external MCP servers' tools, as LangChain tools.
 
+import { isDeepStrictEqual } from "util";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { tool } from "langchain";
 import { callMcpTool, connectMcpServers } from "../mcp_client.js";
@@ -19,15 +20,35 @@ const describeBlock = (block: McpContent): string => {
   }
 }
 
-/**
- * A tool result as message content: a string, or blocks when it has images the
- * model can see. `structuredContent` repeats `content`, so it is only a fallback.
- */
-function toMessageContent({ content, structuredContent }: CallToolResult, images: boolean) {
-  if (!content.length) return structuredContent ? JSON.stringify(structuredContent) : "(no output)"
+const describe = (content: McpContent[]): string => content.map(describeBlock).join("\n")
 
+const isJsonOf = (text: string, value: unknown): boolean => {
+  try {
+    return isDeepStrictEqual(JSON.parse(text), value)
+  } catch {
+    return false
+  }
+}
+
+/** Whether the structured data only says again what `content` already does. */
+function isRepeated(structured: Record<string, unknown>, content: McpContent[]): boolean {
+  const text = describe(content)
+  return (
+    content.some((block) => block.type === "text" && isJsonOf(block.text, structured)) ||
+    Object.values(structured).every((value) => value === text || isDeepStrictEqual(value, content))
+  )
+}
+
+/** A result's content, plus its structured data when that adds something. */
+function contentOf({ content, structuredContent }: CallToolResult): McpContent[] {
+  if (!structuredContent || isRepeated(structuredContent, content)) return content
+  return [...content, { type: "text", text: JSON.stringify(structuredContent) }]
+}
+
+/** Message content: a string, or blocks when there are images the model can see. */
+function toMessageContent(content: McpContent[], images: boolean) {
   if (!images || !content.some((block) => block.type === "image")) {
-    return content.map(describeBlock).join("\n") || "(no output)"
+    return describe(content) || "(no output)"
   }
   return content.map((block) =>
     block.type === "image"
@@ -45,8 +66,9 @@ export async function loadMcpTools(images: boolean) {
       tool(
         async (args) => {
           const result = await callMcpTool(server, name, args as Record<string, unknown>)
-          if (result.isError) throw new Error(result.content.map(describeBlock).join("\n"))
-          return toMessageContent(result, images)
+          const content = contentOf(result)
+          if (result.isError) throw new Error(describe(content))
+          return toMessageContent(content, images)
         },
         { name, description, schema: inputSchema, verboseParsingErrors: true }
       )

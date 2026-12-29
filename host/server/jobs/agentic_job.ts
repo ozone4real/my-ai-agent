@@ -303,13 +303,11 @@ export default class AgenticJob extends ApplicationJob {
    * hand to a run's transcript.
    */
   private static isBareFailure(messages: AgentMessage[]): boolean {
-    return messages.every((message) => {
-      const { role, content } = message as { role?: unknown; content?: unknown }
-      const text = String(content ?? "")
-      return (
-        role === "user" ||
-        (text.startsWith(AgenticJob.FAILURE_NOTE) && !text.includes(AgenticJob.STEPS_HEADING))
-      )
-    })
+    // Runs from before failed runs kept their messages have the note alone.
+    const [note, prompt, ...others] = [...messages].reverse() as { role?: unknown; content?: unknown }[]
+    if (others.length || (prompt && prompt.role !== "user")) return false
+
+    const text = String(note?.content ?? "")
+    return text.startsWith(AgenticJob.FAILURE_NOTE) && !text.includes(AgenticJob.STEPS_HEADING)
   }
 }

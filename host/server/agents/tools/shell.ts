@@ -104,9 +104,10 @@ export const shell = tool(
     try {
       const { stdout, stderr } = await exec(file, argv, {
         cwd: process.env.AGENT_CWD || process.cwd(),
-        // Only PATH, HOME and the like. This process's own environment holds the
-        // API keys and database credentials, which `env` would print.
-        env: getDefaultEnvironment(),
+        // Only PATH, HOME and the like, plus the timezone schedules run in. This
+        // process's own environment holds the API keys and database credentials,
+        // which `env` would print.
+        env: { ...getDefaultEnvironment(), TZ: process.env.TZ },
         timeout: 15_000,
         maxBuffer: 1024 * 1024,
       })
